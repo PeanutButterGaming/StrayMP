@@ -1,0 +1,101 @@
+#include <enet/enet.h>
+#include <iostream>
+#include <string>
+#include <vector>
+
+// Structure to send to other players
+struct PlayerData {
+    char name[32];
+    float x, y, z;
+};
+
+class NetworkManager {
+public:
+    ENetHost* host = nullptr;
+    ENetPeer* peer = nullptr;
+    bool isHost = false;
+
+    ~NetworkManager() {
+        if (host != nullptr) {
+            enet_host_destroy(host);
+            host = nullptr;
+        }
+        enet_deinitialize();
+    }
+
+    // Initialize the connection
+    bool Initialize(bool hostMode, int roomCode) {
+        if (roomCode < 0 || roomCode > 65535) {
+            return false;
+        }
+
+        if (enet_initialize() != 0) {
+            return false;
+        }
+
+        if (hostMode) {
+            ENetAddress address;
+            address.host = ENET_HOST_ANY;
+            address.port = static_cast<enet_uint16>(roomCode);
+
+            host = enet_host_create(&address, 32, 2, 0, 0);
+            isHost = true;
+        }
+        else {
+            host = enet_host_create(nullptr, 1, 2, 0, 0);
+
+            if (host != nullptr) {
+                // In a real scenario, use the Host's IP here.
+                // For testing, connect to localhost (127.0.0.1).
+                ENetAddress serverAddress;
+                serverAddress.port = static_cast<enet_uint16>(roomCode);
+
+                if (enet_address_set_host_ip(&serverAddress, "127.0.0.1") != 0) {
+                    enet_host_destroy(host);
+                    host = nullptr;
+                    enet_deinitialize();
+                    return false;
+                }
+
+                peer = enet_host_connect(host, &serverAddress, 2, 0);
+            }
+        }
+        return host != nullptr;
+    }
+
+    // This should be called every frame
+    void Update() {
+        if (host == nullptr) {
+            return;
+        }
+
+        ENetEvent event;
+        while (enet_host_service(host, &event, 0) > 0) {
+            if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+                PlayerData* data = (PlayerData*)event.packet->data;
+                // Here is where we will eventually update the "Ghost" players
+                printf("Received player %s at X:%.2f\n", data->name, data->x);
+                enet_packet_destroy(event.packet);
+            }
+        }
+    }
+
+    void SendPlayerData(PlayerData* data) {
+        if (host == nullptr || data == nullptr) {
+            return;
+        }
+
+        ENetPacket* packet = enet_packet_create(data, sizeof(PlayerData), 0);
+        if (packet == nullptr) {
+            return;
+        }
+
+        if (peer != nullptr) {
+            enet_peer_send(peer, 0, packet);
+        }
+        else {
+            enet_host_broadcast(host, 0, packet);
+        }
+        enet_host_flush(host);
+    }
+};
